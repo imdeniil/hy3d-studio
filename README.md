@@ -8,7 +8,7 @@
 
 ```text
 текстовый промпт ──► изображение SDXL ──┐
-                                        ├─► MV-Adapter (4 вида) ─► форма Hunyuan3D-2mv ─► Hunyuan3D 2.1 Paint ─► текстурированный GLB
+                                        ├─► MV-Adapter (6 видов → 4 для 2mv) ─► форма Hunyuan3D-2mv ─► Hunyuan3D 2.1 Paint ─► текстурированный GLB
 изображение ────────────────────────────┘
 ZIP с 4 видами ─────────────────────────────────────────────► форма Hunyuan3D-2mv ─► shape.glb
 ```
@@ -31,6 +31,9 @@ ZIP с 4 видами ───────────────────�
 - **Веб-UI** и **API v1** в одном процессе.
 - **API v1**: API-ключ, callback webhook, опциональная загрузка ZIP, скачивание,
   ACK, автоудаление по TTL, long-poll прогресса.
+- **Параметры генерации через API**: опциональный объект `generation` для
+  text/image-джобов; значения по умолчанию и официальные источники —
+  [PARAMETERS.md](PARAMETERS.md).
 - **Прогресс / обнаружение зависаний**: стадия, прогресс стадии, heartbeat,
   `stalled`.
 - **Сохранение метаданных джобов** между перезапусками приложения (queued-джобы
@@ -67,12 +70,14 @@ scripts/                  скрипты стадий
 agent_scenario.py         референсный клиент для сценария внешнего агента
 consumer_test.py          тестовый клиент callback/upload/download/ACK
 API.md                    справочник API v1
+PARAMETERS.md             параметры генерации API и источники
 AGENT_EXTERNAL.example.md инструкция для внешнего агента (плейсхолдеры)
 requirements.txt          зависимости окружения studio
 .env.example              все переменные конфигурации
 start-studio.sh           лаунчер одного процесса
 hy3d-studio.service       пример systemd-юнита
 Caddyfile.example         пример reverse proxy (только API)
+patches/                  патч официального MV-Adapter inference-скрипта
 examples/                 один пример результата (превью + GLB)
 ```
 
@@ -141,7 +146,13 @@ mkdir -p vendor
 git clone https://github.com/huanngzh/MV-Adapter.git vendor/MV-Adapter
 git clone https://github.com/Tencent-Hunyuan/Hunyuan3D-2.git vendor/Hunyuan3D-2
 git clone https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1.git vendor/Hunyuan3D-2.1
+(cd vendor/MV-Adapter && git apply ../../patches/mvadapter_inference_i2mv_sdxl.patch)
 ```
+
+Патч добавляет в официальный `scripts/inference_i2mv_sdxl.py` параметры
+`--shift_mode`, `--shift_scale`, `--object_scale`, `--background_color` и
+валидацию `--num_views`. Без него приложение не сможет передать новые
+параметры генерации.
 
 Создайте окружения **mvadapter** и **hunyuan**, следуя инструкциям
 upstream-репозиториев. Замечания:
@@ -230,8 +241,10 @@ chmod 600 .env
 
 Обязательный заголовок: `X-API-Key: <HY3D_API_KEY>` (или
 `Authorization: Bearer ...`). Используйте опциональные `callback_url` для
-уведомлений о завершении и `result_upload_url` для получения ZIP. Оба описаны в
-`API.md`.
+уведомлений о завершении и `result_upload_url` для получения ZIP. Для
+text/image-джобов можно передать опциональный объект `generation` с параметрами
+MV-Adapter и подготовки кадра; полный справочник — [PARAMETERS.md](PARAMETERS.md).
+Shape-only `generation` не принимает. Оба поля описаны в `API.md`.
 
 Референсные клиенты:
 

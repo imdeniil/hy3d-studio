@@ -32,7 +32,7 @@ X-API-Key: <HY3D_API_KEY>
 ## 2. Что умеет сервис
 
 1. Принимает **текстовый промпт** (SDXL генерирует картинку и запускает полный
-   пайплайн: 4 вида → 3D-форма → PBR-текстуры).
+   пайплайн: 6 видов → выбор 4 → 3D-форма → PBR-текстуры).
 2. Принимает **ZIP с 4 видами** (`front`/`left`/`back`/`right`) — shape-only,
    без текстур; быстрее. Также принимает **одну картинку** — полный пайплайн.
 3. Отдаёт **прогресс** по генерации (опционально).
@@ -94,6 +94,39 @@ curl -sS -X POST "$HY3D_API_BASE/api/v1/jobs/image" \
 ```
 
 Альтернатива уведомлениям — опрос (`callback_url` не задан): тогда иди в шаг 3.
+
+### Параметры генерации (опционально)
+
+Полный справочник параметров, допустимых значений и официальных источников:
+[PARAMETERS.md](./PARAMETERS.md). По умолчанию используются:
+
+```text
+num_views=6, azimuth_deg=[0,45,90,180,270,315], view_indices=[0,2,3,4],
+shift_mode="interpolated", shift_scale=8.0, guidance_scale=7.0,
+num_inference_steps=40, background_color="#FFFFFF", object_scale=0.65,
+front_view=true
+```
+
+Переопределить можно только нужные поля. Для текста `generation` — это
+JSON-объект в теле запроса:
+
+```bash
+curl -sS -X POST "$HY3D_API_BASE/api/v1/jobs/text" \
+  -H "X-API-Key: $HY3D_API_KEY" -H "Content-Type: application/json" \
+  -d '{"prompt":"a wooden barrel","generation":{"guidance_scale":5.0,"num_inference_steps":30}}'
+```
+
+Для картинки `generation` — multipart-поле со строкой JSON:
+
+```bash
+curl -sS -X POST "$HY3D_API_BASE/api/v1/jobs/image" \
+  -H "X-API-Key: $HY3D_API_KEY" \
+  -F "file=@object.png" \
+  -F 'generation={"guidance_scale":5.0}'
+```
+
+Неизвестные поля и несовместимые комбинации возвращают `422`. `shape-only`
+параметр `generation` не поддерживает (тоже `422`).
 
 ### Шаг 3. Проверка прогресса (опционально)
 
@@ -231,7 +264,7 @@ curl -sS -X POST -H "X-API-Key: $HY3D_API_KEY" \
 
 | Метод | Путь | Назначение |
 |---|---|---|
-| POST | `/api/v1/jobs/text` | JSON `{prompt, callback_url?, result_upload_url?}` |
+| POST | `/api/v1/jobs/text` | JSON `{prompt, callback_url?, result_upload_url?, generation?}` |
 | POST | `/api/v1/jobs/image` | multipart `file` (одна картинка) |
 | POST | `/api/v1/jobs/shape` | multipart `file` (ZIP с 4 видами) |
 | GET | `/api/v1/jobs/{id}` | статус + вложенный `progress` |
@@ -254,7 +287,7 @@ curl -sS -X POST -H "X-API-Key: $HY3D_API_KEY" \
 | `textured_mesh_metallic.jpg` | карта metallic |
 | `textured_mesh_roughness.jpg` | карта roughness |
 | `views/front.png`, `left.png`, `back.png`, `right.png` | 4 вида |
-| `views_grid.png` | те же 4 вида одной картинкой |
+| `views_grid.png` | 6 видов (по умолчанию) одной картинкой |
 | `t2i.png` | сгенерированное по тексту изображение (только для текстового входа) |
 | `prompt.txt` | промпт (только для текстового входа) |
 | `log.txt` | лог генерации |

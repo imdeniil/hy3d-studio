@@ -55,12 +55,16 @@ the job into the same internal queue as the UI. Full-pipeline jobs run one at a
 time; shape-only jobs run up to `HY3D_SHAPE_WORKERS` in parallel (default 2, up
 to 4).
 
-Optional fields on all three creation endpoints:
+Optional fields:
 
 - `callback_url` — webhook URL for completion (`http`/`https`).
 - `result_upload_url` — if set, on completion the server uploads a ZIP bundle
   there (multipart field `file`). The upload result is included in the webhook.
-- If neither is set, poll `GET /api/v1/jobs/{id}` and download manually.
+- `generation` — optional generation-parameter override for text/image jobs
+  (JSON object for text, JSON-encoded multipart field for image). Shape-only
+  jobs do not accept it (422). Full field reference and defaults:
+  [PARAMETERS.md](PARAMETERS.md).
+- If none of these is set, poll `GET /api/v1/jobs/{id}` and download manually.
 
 If `callback_url` or `result_upload_url` is set, `HY3D_WEBHOOK_SECRET` must be
 configured; otherwise the creation request returns 503.

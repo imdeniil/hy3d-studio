@@ -16,14 +16,14 @@ import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator, model_validator
 
 APP_DIR = Path(__file__).resolve().parent
 BASE = Path(os.environ.get("HY3D_HOME", str(APP_DIR))).expanduser().resolve()
@@ -335,14 +335,111 @@ def _progress_worker() -> None:
                 _update(job_id, heartbeat_at=now, pid_alive=True)
 
 
+class GenerationParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    num_views: int = 6
+    azimuth_deg: list[int] = Field(default_factory=lambda: [0, 45, 90, 180, 270, 315])
+    view_indices: list[int] = Field(default_factory=lambda: [0, 2, 3, 4])
+    shift_mode: Literal["default", "interpolated"] = "interpolated"
+    shift_scale: float = Field(default=8.0, gt=0)
+    guidance_scale: float = Field(default=7.0, gt=0)
+    num_inference_steps: int = Field(default=40, gt=0)
+    background_color: str = "#FFFFFF"
+    object_scale: float = Field(default=0.65, gt=0, le=1.0)
+    front_view: bool = True
+
+    @field_validator("background_color")
+    @classmethod
+    def _validate_background_color(cls, value: str) -> str:
+        value = value.strip()
+        if not re.fullmatch(r"#[0-9a-fA-F]{6}", value):
+            raise ValueError("background_color must be a #RRGGBB hex color")
+        return value.upper()
+
+    @model_validator(mode="after")
+    def _validate_consistency(self) -> "GenerationParams":
+        if self.num_views not in (4, 6):
+            raise ValueError("num_views must be 4 or 6")
+        if len(self.azimuth_deg) != self.num_views:
+            raise ValueError("azimuth_deg must contain num_views values")
+        if len(set(self.azimuth_deg)) != len(self.azimuth_deg):
+            raise ValueError("azimuth_deg values must be unique")
+        if len(self.view_indices) != 4 or len(set(self.view_indices)) != 4:
+            raise ValueError("view_indices must contain four unique indices")
+        if any(i < 0 or i >= self.num_views for i in self.view_indices):
+            raise ValueError("view_indices are out of range")
+        return self
+
+
 class TextJobRequest(BaseModel):
     prompt: str
     callback_url: str | None = None
     result_upload_url: str | None = None
+    generation: GenerationParams | None = None
 
 
 class AckRequest(BaseModel):
     success: bool = True
+
+
+def _parse_generation(raw: str | None) -> GenerationParams:
+    if not raw or not raw.strip():
+        return GenerationParams()
+    try:
+        return GenerationParams.model_validate_json(raw)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+_COLOR_NAMES = {
+    "#FFFFFF": "pure white",
+    "#F5F5F5": "light gray",
+    "#808080": "gray",
+    "#000000": "black",
+}
+
+
+def _t2i_prompt_suffix(gen: GenerationParams) -> str:
+    color = _COLOR_NAMES.get(gen.background_color, "plain solid-color")
+    parts = [
+        "single object only",
+        "centered",
+        "full object visible with margins",
+        f"object occupies about {round(gen.object_scale * 100)}% of the frame",
+        f"plain {color} background",
+        "studio lighting",
+        "high detail",
+    ]
+    if gen.front_view:
+        parts.append("strict front view")
+    return ", ".join(parts)
+
+
+def _t2i_negative_prompt(gen: GenerationParams) -> str:
+    parts = [
+        "multiple objects",
+        "two objects",
+        "text",
+        "letters",
+        "watermark",
+        "logo",
+        "collage",
+        "cropped",
+        "part of object",
+        "blurry",
+        "low quality",
+        "deformed",
+    ]
+    if gen.front_view:
+        parts.extend(["three-quarter view", "side view", "back view", "top view", "angled view"])
+    if gen.background_color == "#FFFFFF":
+        parts.append("gray background")
+    return ", ".join(parts)
+
+
+def _generation_for_job(job_id: str) -> GenerationParams:
+    return GenerationParams.model_validate(_state(job_id).get("generation") or {})
 
 
 def _require_api_key(request: Request) -> None:
@@ -407,7 +504,7 @@ def _build_bundle(job_id: str) -> bytes:
         state = _state(job_id)
         meta = {
             k: state.get(k)
-            for k in ("kind", "status", "stage", "prompt", "created", "completed_at")
+            for k in ("kind", "status", "stage", "prompt", "generation", "created", "completed_at")
         }
         meta["job_id"] = job_id
         zf.writestr("job.json", json.dumps(meta, ensure_ascii=False, indent=2))
@@ -536,15 +633,19 @@ def _expiry_worker() -> None:
 def _views_stage(job_id: str) -> None:
     job = JOBS / job_id
     log_path = job / "log.txt"
+    gen = _generation_for_job(job_id)
     _update(job_id, status="running", stage="prep", gpu=0)
     source = job / "input.png"
     prompt_file = job / "prompt.txt"
     if prompt_file.exists():
         _update(job_id, stage="text", gpu=0)
         generated = job / "t2i.png"
+        t2i_env = _env(0)
+        t2i_env["HY3D_T2I_SUFFIX"] = _t2i_prompt_suffix(gen)
+        t2i_env["HY3D_T2I_NEGATIVE"] = _t2i_negative_prompt(gen)
         _run(
             [MV_PY, str(SCRIPTS / "run_t2i.py"), str(prompt_file), str(generated)],
-            _env(0),
+            t2i_env,
             log_path,
             job_id=job_id,
         )
@@ -565,11 +666,16 @@ def _views_stage(job_id: str) -> None:
             "--base_model", SDXL_MODEL,
             "--vae_model", SDXL_VAE_MODEL,
             "--adapter_path", MVADAPTER_MODEL,
-            "--azimuth_deg", "0", "90", "180", "270",
+            "--num_views", str(gen.num_views),
+            "--azimuth_deg", *[str(a) for a in gen.azimuth_deg],
+            "--shift_mode", gen.shift_mode,
+            "--shift_scale", str(gen.shift_scale),
+            "--object_scale", str(gen.object_scale),
+            "--background_color", gen.background_color,
             "--image", str(job / "input_rgba.png"),
             "--output", str(job / "views_grid.png"),
-            "--num_inference_steps", "25",
-            "--guidance_scale", "3.0",
+            "--num_inference_steps", str(gen.num_inference_steps),
+            "--guidance_scale", str(gen.guidance_scale),
             "--seed", "42",
             "--text", "high quality",
         ],
@@ -579,7 +685,14 @@ def _views_stage(job_id: str) -> None:
     )
     _update(job_id, stage="views_split")
     _run(
-        [HUN_PY, str(SCRIPTS / "split_views.py"), str(job / "views_grid.png"), str(job / "views")],
+        [
+            HUN_PY,
+            str(SCRIPTS / "split_views.py"),
+            str(job / "views_grid.png"),
+            str(job / "views"),
+            "--num-views", str(gen.num_views),
+            "--indices", ",".join(str(i) for i in gen.view_indices),
+        ],
         _env(None),
         log_path,
         job_id=job_id,
@@ -814,6 +927,7 @@ def health() -> dict[str, Any]:
 
 
 async def _save_upload(file: UploadFile, **meta: Any) -> str:
+    meta.setdefault("generation", GenerationParams().model_dump())
     job_id = uuid.uuid4().hex[:12]
     job = JOBS / job_id
     job.mkdir(parents=True, exist_ok=True)
@@ -878,6 +992,7 @@ async def _save_shape_upload(file: UploadFile, **meta: Any) -> str:
 
 
 def _create_text_job(prompt: str, **meta: Any) -> str:
+    meta.setdefault("generation", GenerationParams().model_dump())
     prompt = prompt.strip()
     if not prompt:
         raise HTTPException(status_code=400, detail="empty prompt")
@@ -924,7 +1039,14 @@ def api_text_job(req: TextJobRequest) -> dict[str, Any]:
     callback_url = _check_url(req.callback_url, "callback_url")
     upload_url = _check_url(req.result_upload_url, "result_upload_url")
     _require_delivery_secret(callback_url, upload_url)
-    job_id = _create_text_job(req.prompt, api_job=True, callback_url=callback_url, upload_url=upload_url)
+    gen = req.generation or GenerationParams()
+    job_id = _create_text_job(
+        req.prompt,
+        api_job=True,
+        callback_url=callback_url,
+        upload_url=upload_url,
+        generation=gen.model_dump(),
+    )
     return {"job_id": job_id, "status": "queued"}
 
 
@@ -933,11 +1055,19 @@ async def api_image_job(
     file: UploadFile = File(...),
     callback_url: str | None = Form(None),
     result_upload_url: str | None = Form(None),
+    generation: str | None = Form(None),
 ) -> dict[str, Any]:
     callback_url = _check_url(callback_url, "callback_url")
     upload_url = _check_url(result_upload_url, "result_upload_url")
     _require_delivery_secret(callback_url, upload_url)
-    job_id = await _save_upload(file, api_job=True, callback_url=callback_url, upload_url=upload_url)
+    gen = _parse_generation(generation)
+    job_id = await _save_upload(
+        file,
+        api_job=True,
+        callback_url=callback_url,
+        upload_url=upload_url,
+        generation=gen.model_dump(),
+    )
     return {"job_id": job_id, "status": "queued"}
 
 
@@ -946,10 +1076,16 @@ async def api_shape_job(
     file: UploadFile = File(...),
     callback_url: str | None = Form(None),
     result_upload_url: str | None = Form(None),
+    generation: str | None = Form(None),
 ) -> dict[str, Any]:
     callback_url = _check_url(callback_url, "callback_url")
     upload_url = _check_url(result_upload_url, "result_upload_url")
     _require_delivery_secret(callback_url, upload_url)
+    if generation:
+        raise HTTPException(
+            status_code=422,
+            detail="generation parameters are only supported for text/image jobs",
+        )
     job_id = await _save_shape_upload(file, api_job=True, callback_url=callback_url, upload_url=upload_url)
     return {"job_id": job_id, "status": "queued"}
 

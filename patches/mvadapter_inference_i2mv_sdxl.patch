@@ -1,0 +1,171 @@
+diff --git a/scripts/inference_i2mv_sdxl.py b/scripts/inference_i2mv_sdxl.py
+index b35f90c..578cdca 100644
+--- a/scripts/inference_i2mv_sdxl.py
++++ b/scripts/inference_i2mv_sdxl.py
+@@ -15,6 +15,15 @@ from mvadapter.utils.geometry import get_plucker_embeds_from_cameras_ortho
+ from mvadapter.utils import make_image_grid
+ 
+ 
++def _parse_hex_color(value: str) -> tuple[int, int, int]:
++    value = value.strip()
++    if value.startswith("#"):
++        value = value[1:]
++    if len(value) != 6:
++        raise ValueError("background_color must be a #RRGGBB hex color")
++    return tuple(int(value[i : i + 2], 16) for i in (0, 2, 4))
++
++
+ def prepare_pipeline(
+     base_model,
+     vae_model,
+@@ -25,6 +34,8 @@ def prepare_pipeline(
+     num_views,
+     device,
+     dtype,
++    shift_mode="interpolated",
++    shift_scale=8.0,
+ ):
+     # Load vae and unet if provided
+     pipe_kwargs = {}
+@@ -46,8 +57,8 @@ def prepare_pipeline(
+ 
+     pipe.scheduler = ShiftSNRScheduler.from_scheduler(
+         pipe.scheduler,
+-        shift_mode="interpolated",
+-        shift_scale=8.0,
++        shift_mode=shift_mode,
++        shift_scale=shift_scale,
+         scheduler_class=scheduler_class,
+     )
+     pipe.init_custom_adapter(num_views=num_views)
+@@ -81,7 +92,13 @@ def remove_bg(image, net, transform, device):
+     return image
+ 
+ 
+-def preprocess_image(image: Image.Image, height, width):
++def preprocess_image(
++    image: Image.Image,
++    height,
++    width,
++    object_scale=0.65,
++    background_color=(255, 255, 255),
++):
+     image = np.array(image)
+     alpha = image[..., 3] > 0
+     H, W = alpha.shape
+@@ -90,14 +107,14 @@ def preprocess_image(image: Image.Image, height, width):
+     y0, y1 = max(y.min() - 1, 0), min(y.max() + 1, H)
+     x0, x1 = max(x.min() - 1, 0), min(x.max() + 1, W)
+     image_center = image[y0:y1, x0:x1]
+-    # resize the longer side to H * 0.9
++    # resize the longer side to the requested fraction of the frame
+     H, W, _ = image_center.shape
+     if H > W:
+-        W = int(W * (height * 0.9) / H)
+-        H = int(height * 0.9)
++        W = int(W * (height * object_scale) / H)
++        H = int(height * object_scale)
+     else:
+-        H = int(H * (width * 0.9) / W)
+-        W = int(width * 0.9)
++        H = int(H * (width * object_scale) / W)
++        W = int(width * object_scale)
+     image_center = np.array(Image.fromarray(image_center).resize((W, H)))
+     # pad to H, W
+     start_h = (height - H) // 2
+@@ -105,7 +122,8 @@ def preprocess_image(image: Image.Image, height, width):
+     image = np.zeros((height, width, 4), dtype=np.uint8)
+     image[start_h : start_h + H, start_w : start_w + W] = image_center
+     image = image.astype(np.float32) / 255.0
+-    image = image[:, :, :3] * image[:, :, 3:4] + (1 - image[:, :, 3:4]) * 0.5
++    bg = np.asarray(background_color, dtype=np.float32) / 255.0
++    image = image[:, :, :3] * image[:, :, 3:4] + (1 - image[:, :, 3:4]) * bg
+     image = (image * 255).clip(0, 255).astype(np.uint8)
+     image = Image.fromarray(image)
+ 
+@@ -128,6 +146,8 @@ def run_pipeline(
+     lora_scale=1.0,
+     device="cuda",
+     azimuth_deg=None,
++    object_scale=0.65,
++    background_color=(255, 255, 255),
+ ):
+     # Prepare cameras
+     if azimuth_deg is None:
+@@ -152,9 +172,21 @@ def run_pipeline(
+     reference_image = Image.open(image) if isinstance(image, str) else image
+     if remove_bg_fn is not None:
+         reference_image = remove_bg_fn(reference_image)
+-        reference_image = preprocess_image(reference_image, height, width)
++        reference_image = preprocess_image(
++            reference_image,
++            height,
++            width,
++            object_scale=object_scale,
++            background_color=background_color,
++        )
+     elif reference_image.mode == "RGBA":
+-        reference_image = preprocess_image(reference_image, height, width)
++        reference_image = preprocess_image(
++            reference_image,
++            height,
++            width,
++            object_scale=object_scale,
++            background_color=background_color,
++        )
+ 
+     pipe_kwargs = {}
+     if seed != -1 and isinstance(seed, int):
+@@ -195,10 +227,16 @@ if __name__ == "__main__":
+     # Device
+     parser.add_argument("--device", type=str, default="cuda")
+     # Inference
+-    parser.add_argument("--num_views", type=int, default=6)  # not used
++    parser.add_argument("--num_views", type=int, default=6)
+     parser.add_argument(
+         "--azimuth_deg", type=int, nargs="+", default=[0, 45, 90, 180, 270, 315]
+     )
++    parser.add_argument(
++        "--shift_mode", type=str, default="interpolated", choices=["default", "interpolated"]
++    )
++    parser.add_argument("--shift_scale", type=float, default=8.0)
++    parser.add_argument("--object_scale", type=float, default=0.65)
++    parser.add_argument("--background_color", type=str, default="#FFFFFF")
+     parser.add_argument("--image", type=str, required=True)
+     parser.add_argument("--text", type=str, default="high quality")
+     parser.add_argument("--num_inference_steps", type=int, default=50)
+@@ -216,7 +254,15 @@ if __name__ == "__main__":
+     parser.add_argument("--remove_bg", action="store_true", help="Remove background")
+     args = parser.parse_args()
+ 
+-    num_views = len(args.azimuth_deg)
++    if args.num_views != len(args.azimuth_deg):
++        parser.error("--num_views must equal the number of --azimuth_deg values")
++    if not (0 < args.object_scale <= 1):
++        parser.error("--object_scale must be in (0, 1]")
++    try:
++        background_color = _parse_hex_color(args.background_color)
++    except ValueError as exc:
++        parser.error(str(exc))
++    num_views = args.num_views
+ 
+     pipe = prepare_pipeline(
+         base_model=args.base_model,
+@@ -228,6 +274,8 @@ if __name__ == "__main__":
+         num_views=num_views,
+         device=args.device,
+         dtype=torch.float16,
++        shift_mode=args.shift_mode,
++        shift_scale=args.shift_scale,
+     )
+ 
+     if args.remove_bg:
+@@ -262,6 +310,8 @@ if __name__ == "__main__":
+         device=args.device,
+         remove_bg_fn=remove_bg_fn,
+         azimuth_deg=args.azimuth_deg,
++        object_scale=args.object_scale,
++        background_color=background_color,
+     )
+     make_image_grid(images, rows=1).save(args.output)
+     reference_image.save(args.output.rsplit(".", 1)[0] + "_reference.png")

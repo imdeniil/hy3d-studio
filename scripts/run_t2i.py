@@ -13,14 +13,18 @@ VAE_MODEL = os.path.expanduser(
     os.environ.get("HY3D_SDXL_VAE_MODEL", "madebyollin/sdxl-vae-fp16-fix")
 )
 
-SUFFIX = (
-    "single object only, centered, close-up, fills most of the frame, "
-    "plain light gray background, studio lighting, high detail"
+DEFAULT_SUFFIX = (
+    "single object only, centered, full object visible with margins, "
+    "object occupies about 65% of the frame, plain pure white background, "
+    "studio lighting, high detail, strict front view"
 )
-NEGATIVE = (
+DEFAULT_NEGATIVE = (
     "multiple objects, two objects, text, letters, watermark, logo, collage, "
-    "cropped, part of object, blurry, low quality, deformed"
+    "cropped, part of object, blurry, low quality, deformed, three-quarter view, "
+    "side view, back view, top view, angled view, gray background"
 )
+SUFFIX = os.environ.get("HY3D_T2I_SUFFIX", DEFAULT_SUFFIX)
+NEGATIVE = os.environ.get("HY3D_T2I_NEGATIVE", DEFAULT_NEGATIVE)
 
 
 def main() -> None:
