@@ -1,0 +1,17 @@
+[Unit]
+Description=HY3D Studio
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/hy3d-studio
+EnvironmentFile=-/opt/hy3d-studio/.env
+ExecStart=/opt/hy3d-studio/start-studio.sh
+Restart=on-failure
+RestartSec=20
+KillSignal=SIGINT
+TimeoutStopSec=180
+
+[Install]
+WantedBy=multi-user.target

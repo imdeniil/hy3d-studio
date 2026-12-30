@@ -1,0 +1,11 @@
+# Expose ONLY the versioned API, not the local UI.
+# Replace api.example.com and adjust reverse_proxy if the app lives elsewhere.
+api.example.com {
+    @api path /api/v1/*
+    handle @api {
+        reverse_proxy 127.0.0.1:7860
+    }
+    handle {
+        respond 404
+    }
+}

@@ -1,0 +1,39 @@
+# Local configuration and real credentials
+.env
+.env.*
+!.env.example
+# Real external-agent guide (contains live keys); use AGENT_EXTERNAL.example.md in git.
+AGENT_EXTERNAL.md
+
+# Runtime data
+jobs/
+state/
+*.log
+
+# Generated results and temporary artifacts
+consumer_result/
+agent_result/
+*.zip
+*.glb
+*.png
+*.jpg
+*.jpeg
+*.webp
+*.bmp
+*.tar.gz
+*.tmp
+*.bak
+
+# Keep repository example assets
+!examples/*.glb
+!examples/*.png
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Upstream source trees and downloaded weights (not part of this repo)
+vendor/
+models/
