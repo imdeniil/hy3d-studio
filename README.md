@@ -1,119 +1,127 @@
 # HY3D Studio
 
-A local text/image-to-3D pipeline with PBR texturing, exposed as a single FastAPI
-app with a minimal web UI and an HTTP API for external agents.
+Локальный пайплайн `текст/изображение → 3D` с PBR-текстурированием, оформленный
+как единое FastAPI-приложение с минимальным веб-интерфейсом и HTTP API для
+внешних агентов.
 
-Pipeline:
+Пайплайн:
 
 ```text
-text prompt ──► SDXL image ──┐
-                              ├─► MV-Adapter (4 views) ─► Hunyuan3D-2mv shape ─► Hunyuan3D 2.1 Paint ─► textured GLB
-image ────────────────────────┘
-4-view ZIP ──────────────────────────────────────────────► Hunyuan3D-2mv shape ─► shape.glb
+текстовый промпт ──► изображение SDXL ──┐
+                                        ├─► MV-Adapter (4 вида) ─► форма Hunyuan3D-2mv ─► Hunyuan3D 2.1 Paint ─► текстурированный GLB
+изображение ────────────────────────────┘
+ZIP с 4 видами ─────────────────────────────────────────────► форма Hunyuan3D-2mv ─► shape.glb
 ```
 
-## Example
+## Пример
 
-Prompt: `a small blue ceramic teapot`
+Промпт: `a small blue ceramic teapot`
 
-![Example output](examples/preview.png)
+![Пример результата](examples/preview.png)
 
-[**examples/example.glb**](examples/example.glb) — the final PBR-textured mesh
-(textures are embedded). Also see [examples/](examples/).
+[**examples/example.glb**](examples/example.glb) — итоговая PBR-модель
+(текстуры встроены). Также см. [examples/](examples/).
 
-## Features
+## Возможности
 
-- **Text input**: SDXL generates the image, then the normal full pipeline runs.
-- **Image input**: one PNG/JPG/WebP image goes through the full pipeline.
-- **4-view ZIP input**: shape-only generation (`shape.glb`, no texture pass).
-- **Web UI** and **API v1** in the same process.
-- **API v1**: API key, callback webhook, optional ZIP upload, download, ACK,
-  TTL cleanup, long-poll progress.
-- **Progress / hang detection**: stage, stage progress, heartbeat, `stalled`.
-- **Persistent job metadata** across app restarts (queued jobs are re-queued;
-  interrupted jobs are marked failed and their callbacks are sent).
+- **Текстовый вход**: SDXL генерирует изображение, затем запускается обычный
+  полный пайплайн.
+- **Вход-изображение**: одна картинка PNG/JPG/WebP проходит полный пайплайн.
+- **ZIP с 4 видами**: генерация только формы (`shape.glb`, без текстур).
+- **Веб-UI** и **API v1** в одном процессе.
+- **API v1**: API-ключ, callback webhook, опциональная загрузка ZIP, скачивание,
+  ACK, автоудаление по TTL, long-poll прогресса.
+- **Прогресс / обнаружение зависаний**: стадия, прогресс стадии, heartbeat,
+  `stalled`.
+- **Сохранение метаданных джобов** между перезапусками приложения (queued-джобы
+  заново ставятся в очередь; interrupted помечаются failed, их callback
+  отправляются).
 
-## Requirements
+## Требования
 
-- NVIDIA CUDA GPU. The pipeline was built and measured on 32 GB V100-class
-  cards with FP16; smaller cards may need lower resolutions/settings.
-- Python 3.10+ and three Python environments:
-  - **studio** — this app (FastAPI/uvicorn/httpx/Pillow);
-  - **hunyuan** — Hunyuan3D-2 and Hunyuan3D-2.1 (PyTorch, `rembg`, upstream extras);
-  - **mvadapter** — MV-Adapter and SDXL (PyTorch/diffusers).
-- The upstream repositories include their own setup steps. In particular,
-  Hunyuan3D-2.1 Paint compiles custom CUDA extensions; follow its README.
-- Approximate host-RAM needs measured on a V100 test host:
+- NVIDIA CUDA GPU. Пайплайн собран и измерен на 32-ГБ картах класса V100 в
+  FP16; на картах меньшего объёма могут потребоваться меньшее разрешение или
+  другие настройки.
+- Python 3.10+ и три Python-окружения:
+  - **studio** — это приложение (FastAPI/uvicorn/httpx/Pillow);
+  - **hunyuan** — Hunyuan3D-2 и Hunyuan3D-2.1 (PyTorch, `rembg`, дополнительные
+    зависимости upstream);
+  - **mvadapter** — MV-Adapter и SDXL (PyTorch/diffusers).
+- Upstream-репозитории содержат собственные шаги установки. В частности,
+  Hunyuan3D-2.1 Paint компилирует кастомные CUDA-расширения; следуйте его
+  README.
+- Приблизительные требования к RAM хоста (замеры на тестовом хосте с V100):
   - MV-Adapter: ~20 GB;
-  - Hunyuan3D-2mv: ~7.5–9.7 GB per process;
+  - Hunyuan3D-2mv: ~7,5–9,7 GB на процесс;
   - Hunyuan3D 2.1 Paint: ~6 GB.
-  The full pipeline therefore runs one object at a time; shape-only mode can
-  run up to `HY3D_SHAPE_WORKERS` shapes in parallel (default 2, up to 4). A
-  single object cannot use more than one GPU (the models have no
-  tensor/pipeline parallel mode).
+  Поэтому полный пайплайн обрабатывает один объект за раз; shape-only может
+  параллельно запускать до `HY3D_SHAPE_WORKERS` форм (по умолчанию 2, максимум
+  4). Один объект не может использовать больше одной GPU (у моделей нет
+  tensor/pipeline parallel).
 
-## Repository layout
+## Структура репозитория
 
 ```text
-app.py                    FastAPI app, queues, scheduler, API v1, UI
-scripts/                  per-stage scripts
-agent_scenario.py         reference consumer for the agent scenario
-consumer_test.py          callback/upload/download/ACK test client
-API.md                    API v1 reference
-AGENT_EXTERNAL.example.md guide for an external agent (placeholders)
-requirements.txt          dependencies for the studio environment
-.env.example              all configuration variables
-start-studio.sh           single-process launcher
-hy3d-studio.service       example systemd unit
-Caddyfile.example         example reverse proxy (API only)
-examples/                 one sample result (preview + GLB)
+app.py                    FastAPI-приложение, очереди, планировщик, API v1, UI
+scripts/                  скрипты стадий
+agent_scenario.py         референсный клиент для сценария внешнего агента
+consumer_test.py          тестовый клиент callback/upload/download/ACK
+API.md                    справочник API v1
+AGENT_EXTERNAL.example.md инструкция для внешнего агента (плейсхолдеры)
+requirements.txt          зависимости окружения studio
+.env.example              все переменные конфигурации
+start-studio.sh           лаунчер одного процесса
+hy3d-studio.service       пример systemd-юнита
+Caddyfile.example         пример reverse proxy (только API)
+examples/                 один пример результата (превью + GLB)
 ```
 
-## Configuration
+## Конфигурация
 
-Every filesystem path, model location and runtime setting is an environment
-variable. Start from [`.env.example`](.env.example) and create `.env`
-(`chmod 600`; it is ignored by git). The launcher sources `.env` if present
-(the systemd example loads it with `EnvironmentFile`); if you run
-`uvicorn app:app` directly, export the variables first.
+Все пути к файлам, расположение моделей и параметры запуска задаются переменными
+окружения. Начните с [`.env.example`](.env.example) и создайте `.env`
+(`chmod 600`; он игнорируется git). Лаунчер загружает `.env`, если он есть
+(пример systemd подключает его через `EnvironmentFile`); если запускаете
+`uvicorn app:app` напрямую, экспортируйте переменные вручную.
 
-| Variable | Purpose / default |
+| Переменная | Назначение / значение по умолчанию |
 |---|---|
-| `HY3D_HOME` | Project home; default is the directory containing `app.py` |
-| `HY3D_JOBS_DIR` | Job directories; default `$HY3D_HOME/jobs` |
-| `HY3D_STATE_DIR` | Persistent job metadata; default `$HY3D_HOME/state` |
-| `HY3D_SCRIPTS_DIR` | Stage scripts; default `$HY3D_HOME/scripts` |
-| `HY3D_HOST`, `HY3D_PORT` | Listen address for `start-studio.sh` |
-| `HY3D_STUDIO_PYTHON` | Python of the studio environment (launcher) |
-| `HY3D_HUNYUAN_PYTHON` | Python of the Hunyuan environment |
-| `HY3D_MVADAPTER_PYTHON` | Python of the MV-Adapter/SDXL environment |
-| `HY3D_MVADAPTER_DIR` | Path to the cloned MV-Adapter source |
-| `HY3D_HUNYUAN3D2_DIR` | Path to the cloned Hunyuan3D-2 source |
-| `HY3D_HUNYUAN3D21_DIR` | Path to the cloned Hunyuan3D-2.1 source |
-| `HY3D_HF_HOME` | Hugging Face cache used by the pipeline |
-| `HY3D_U2NET_HOME` | `rembg` model directory (default `~/.u2net`) |
-| `HY3D_SDXL_MODEL` | Local SDXL diffusers directory (loaded with `local_files_only=True`) |
-| `HY3D_SDXL_VAE_MODEL` | Local SDXL VAE directory (loaded with `local_files_only=True`) |
-| `HY3D_MVADAPTER_MODEL` | Local MV-Adapter weights directory or repo id |
-| `HY3D_SHAPE_MODEL` | Shape model; default `tencent/Hunyuan3D-2mv` |
-| `HY3D_PAINT_MODEL` | Paint model; default `tencent/Hunyuan3D-2.1` |
-| `HY3D_DINO_MODEL` | DINOv2 model; default `facebook/dinov2-giant` |
-| `HY3D_REALESRGAN_CKPT` | Path to `RealESRGAN_x4plus.pth` |
-| `HY3D_T2I_SEED`, `HY3D_T2I_STEPS` | SDXL seed / steps (default 42 / 20) |
-| `HY3D_SHAPE_WORKERS` | Shape workers / GPU count (1–4, default 2) |
-| `HY3D_BATCH_SIZE` | Full-pipeline batch size (default 1; RAM constraint) |
-| `HY3D_BATCH_WINDOW` | Queue merge window in seconds (default 3.0) |
-| `HY3D_API_KEY` | API v1 key (required for `/api/v1/*`) |
-| `HY3D_WEBHOOK_SECRET` | HMAC secret for callback/upload signatures (required if either URL is used) |
-| `HY3D_PUBLIC_BASE_URL` | Base URL used in `download_url` / callbacks |
-| `HY3D_RESULT_TTL_HOURS` | Auto-delete unacknowledged API results (default 24) |
+| `HY3D_HOME` | Домашний каталог проекта; по умолчанию — каталог с `app.py` |
+| `HY3D_JOBS_DIR` | Каталоги джобов; по умолчанию `$HY3D_HOME/jobs` |
+| `HY3D_STATE_DIR` | Постоянные метаданные джобов; по умолчанию `$HY3D_HOME/state` |
+| `HY3D_SCRIPTS_DIR` | Скрипты стадий; по умолчанию `$HY3D_HOME/scripts` |
+| `HY3D_HOST`, `HY3D_PORT` | Адрес и порт для `start-studio.sh` |
+| `HY3D_STUDIO_PYTHON` | Python окружения studio (лаунчер) |
+| `HY3D_HUNYUAN_PYTHON` | Python окружения Hunyuan |
+| `HY3D_MVADAPTER_PYTHON` | Python окружения MV-Adapter/SDXL |
+| `HY3D_MVADAPTER_DIR` | Путь к клону исходников MV-Adapter |
+| `HY3D_HUNYUAN3D2_DIR` | Путь к клону исходников Hunyuan3D-2 |
+| `HY3D_HUNYUAN3D21_DIR` | Путь к клону исходников Hunyuan3D-2.1 |
+| `HY3D_HF_HOME` | Кэш Hugging Face, используемый пайплайном |
+| `HY3D_U2NET_HOME` | Каталог моделей `rembg` (по умолчанию `~/.u2net`) |
+| `HY3D_SDXL_MODEL` | Локальный каталог SDXL в формате diffusers (загружается с `local_files_only=True`) |
+| `HY3D_SDXL_VAE_MODEL` | Локальный каталог SDXL VAE (загружается с `local_files_only=True`) |
+| `HY3D_MVADAPTER_MODEL` | Локальный каталог весов MV-Adapter или repo id |
+| `HY3D_SHAPE_MODEL` | Модель формы; по умолчанию `tencent/Hunyuan3D-2mv` |
+| `HY3D_PAINT_MODEL` | Модель Paint; по умолчанию `tencent/Hunyuan3D-2.1` |
+| `HY3D_DINO_MODEL` | Модель DINOv2; по умолчанию `facebook/dinov2-giant` |
+| `HY3D_REALESRGAN_CKPT` | Путь к `RealESRGAN_x4plus.pth` |
+| `HY3D_T2I_SEED`, `HY3D_T2I_STEPS` | seed / число шагов SDXL (по умолчанию 42 / 20) |
+| `HY3D_SHAPE_WORKERS` | Число shape-воркеров/GPU (1–4, по умолчанию 2) |
+| `HY3D_BATCH_SIZE` | Размер батча полного пайплайна (по умолчанию 1; ограничение по RAM) |
+| `HY3D_BATCH_WINDOW` | Окно объединения очереди в секундах (по умолчанию 3.0) |
+| `HY3D_API_KEY` | Ключ API v1 (обязателен для `/api/v1/*`) |
+| `HY3D_WEBHOOK_SECRET` | HMAC-секрет для подписи callback/upload (обязателен, если задан хотя бы один URL) |
+| `HY3D_PUBLIC_BASE_URL` | Базовый URL для `download_url` / callback |
+| `HY3D_RESULT_TTL_HOURS` | Автоудаление неподтверждённых API-результатов (по умолчанию 24 ч) |
 
-If a path is relative, it is resolved against the current working directory by
-the process that receives it; the app's own defaults are project-relative.
+Если путь относительный, он разрешается относительно текущего рабочего каталога
+процессом, который его получает; собственные значения по умолчанию в приложении
+заданы относительно каталога проекта.
 
-## Installation
+## Установка
 
-### 1. App environment and source tree
+### 1. Окружение приложения и исходники
 
 ```bash
 git clone https://github.com/imdeniil/hy3d-studio.git
@@ -123,10 +131,10 @@ python3 -m venv .venv
 pip install -r requirements.txt
 ```
 
-### 2. Upstream pipelines
+### 2. Upstream-пайплайны
 
-Clone the upstream repositories outside git tracking (the `vendor/` directory is
-ignored):
+Клонируйте upstream-репозитории вне отслеживания git (каталог `vendor/`
+игнорируется):
 
 ```bash
 mkdir -p vendor
@@ -135,33 +143,34 @@ git clone https://github.com/Tencent-Hunyuan/Hunyuan3D-2.git vendor/Hunyuan3D-2
 git clone https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1.git vendor/Hunyuan3D-2.1
 ```
 
-Create the **mvadapter** and **hunyuan** Python environments following each
-upstream repository's installation instructions. Notes:
+Создайте окружения **mvadapter** и **hunyuan**, следуя инструкциям
+upstream-репозиториев. Замечания:
 
-- `MV-Adapter` needs SDXL/diffusers and its own requirements; use that
-  environment as `HY3D_MVADAPTER_PYTHON`.
-- `Hunyuan3D-2` and `Hunyuan3D-2.1` share one environment in this project
-  (`HY3D_HUNYUAN_PYTHON`). Follow the upstream requirements and compile the
-  custom CUDA extensions required by Hunyuan3D-2.1 Paint.
-- Install `rembg` in the **hunyuan** environment (used by background removal in
-  `prep_input.py` and `split_views.py`).
+- `MV-Adapter` требует SDXL/diffusers и собственные зависимости; используйте это
+  окружение как `HY3D_MVADAPTER_PYTHON`.
+- `Hunyuan3D-2` и `Hunyuan3D-2.1` в этом проекте используют одно окружение
+  (`HY3D_HUNYUAN_PYTHON`). Следуйте требованиям upstream и соберите кастомные
+  CUDA-расширения, необходимые для Hunyuan3D-2.1 Paint.
+- Установите `rembg` в окружение **hunyuan** (используется для удаления фона в
+  `prep_input.py` и `split_views.py`).
 
-### 3. Models
+### 3. Модели
 
-No model weights are included in this repository. Sources:
+Веса моделей в репозиторий не входят. Источники:
 
-| Component | Source code | Weights |
+| Компонент | Исходный код | Веса |
 |---|---|---|
 | SDXL base | — | [stabilityai/stable-diffusion-xl-base-1.0](https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0) |
 | SDXL VAE | — | [madebyollin/sdxl-vae-fp16-fix](https://huggingface.co/madebyollin/sdxl-vae-fp16-fix) |
 | MV-Adapter | [huanngzh/MV-Adapter](https://github.com/huanngzh/MV-Adapter) | [huanngzh/mv-adapter](https://huggingface.co/huanngzh/mv-adapter) (`mvadapter_i2mv_sdxl.safetensors`) |
-| Hunyuan3D-2 (shape) | [Tencent-Hunyuan/Hunyuan3D-2](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) | [tencent/Hunyuan3D-2mv](https://huggingface.co/tencent/Hunyuan3D-2mv) (`hunyuan3d-dit-v2-mv`) + VAE from [tencent/Hunyuan3D-2](https://huggingface.co/tencent/Hunyuan3D-2) (`hunyuan3d-vae-v2-0`) |
+| Hunyuan3D-2 (форма) | [Tencent-Hunyuan/Hunyuan3D-2](https://github.com/Tencent-Hunyuan/Hunyuan3D-2) | [tencent/Hunyuan3D-2mv](https://huggingface.co/tencent/Hunyuan3D-2mv) (`hunyuan3d-dit-v2-mv`) + VAE из [tencent/Hunyuan3D-2](https://huggingface.co/tencent/Hunyuan3D-2) (`hunyuan3d-vae-v2-0`) |
 | Hunyuan3D-2.1 (Paint) | [Tencent-Hunyuan/Hunyuan3D-2.1](https://github.com/Tencent-Hunyuan/Hunyuan3D-2.1) | [tencent/Hunyuan3D-2.1](https://huggingface.co/tencent/Hunyuan3D-2.1) (`hunyuan3d-paintpbr-v2-1`) |
 | DINOv2 | — | [facebook/dinov2-giant](https://huggingface.co/facebook/dinov2-giant) |
 | Real-ESRGAN | [xinntao/Real-ESRGAN](https://github.com/xinntao/Real-ESRGAN) | [RealESRGAN_x4plus.pth](https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth) |
-| Background removal | [danielgatis/rembg](https://github.com/danielgatis/rembg) | `u2net` (downloaded by rembg on first use) |
+| Удаление фона | [danielgatis/rembg](https://github.com/danielgatis/rembg) | `u2net` (скачивается rembg при первом использовании) |
 
-Example downloads (paths match `.env.example`; adjust to your install):
+Пример скачивания (пути соответствуют `.env.example`; при необходимости
+измените под свою установку):
 
 ```bash
 pip install -U huggingface_hub
@@ -181,84 +190,85 @@ curl -L -o vendor/Hunyuan3D-2.1/hy3dpaint/ckpt/RealESRGAN_x4plus.pth \
   https://github.com/xinntao/Real-ESRGAN/releases/download/v0.1.0/RealESRGAN_x4plus.pth
 ```
 
-`HY3D_SHAPE_MODEL`, `HY3D_PAINT_MODEL` and `HY3D_DINO_MODEL` accept either a
-Hugging Face repo id or a local path. The shape pipeline fetches the VAE from
-`tencent/Hunyuan3D-2` automatically. `HY3D_SDXL_MODEL` and
-`HY3D_SDXL_VAE_MODEL` are local diffusers directories (the scripts load them
-with `local_files_only=True`). The `u2net` model is stored under
-`HY3D_U2NET_HOME`; let `rembg` download it once or place `u2net.onnx` there
-manually.
+`HY3D_SHAPE_MODEL`, `HY3D_PAINT_MODEL` и `HY3D_DINO_MODEL` принимают как repo id
+Hugging Face, так и локальный путь. Пайплайн формы автоматически обращается за
+VAE к `tencent/Hunyuan3D-2`. `HY3D_SDXL_MODEL` и `HY3D_SDXL_VAE_MODEL` — это
+локальные каталоги diffusers (скрипты загружают их с `local_files_only=True`).
+Модель `u2net` хранится в `HY3D_U2NET_HOME`; один раз дайте `rembg` скачать её
+или положите `u2net.onnx` туда вручную.
 
-### 4. Configure and run
+### 4. Настройка и запуск
 
 ```bash
 cp .env.example .env
 chmod 600 .env
-# edit paths, API key, webhook secret, public URL
+# укажите пути, API-ключ, webhook-секрет, публичный URL
 ./start-studio.sh
 ```
 
-The example `.env` assumes the repository is at `/opt/hy3d-studio` and the
-models are under `/opt/models`; adjust those values to your layout.
+Пример `.env` предполагает, что репозиторий находится в `/opt/hy3d-studio`, а
+модели — в `/opt/models`; измените значения под своё расположение.
 
-Run exactly **one** app process. Job queues and the in-memory job index are
-per-process; multiple uvicorn workers are not supported. The app creates the
-jobs/state directories automatically.
+Запускайте ровно **один** процесс приложения. Очереди джобов и индекс в памяти
+относятся к процессу; несколько uvicorn-воркеров не поддерживаются. Каталоги
+`jobs/` и `state/` создаются приложением автоматически.
 
-The service is then available at the configured listen address. The same
-process serves the local UI and `/api/v1/*`; the UI is not protected by the API
-key (see [API.md](API.md)). For an example systemd unit see
-[`hy3d-studio.service`](hy3d-studio.service).
+Сервис будет доступен по настроенному адресу прослушивания. Тот же процесс
+обслуживает локальный UI и `/api/v1/*`; UI не защищён API-ключом (см.
+[API.md](API.md)). Пример systemd-юнита: [`hy3d-studio.service`](hy3d-studio.service).
 
 ## API v1
 
-Full reference: [API.md](API.md).
+Полный справочник: [API.md](API.md).
 
-- `POST /api/v1/jobs/text`, `/image`, `/shape` — create a job.
-- `GET /api/v1/jobs/{id}` — status and progress.
-- `GET /api/v1/jobs/{id}/progress[?wait=0..30]` — long-poll progress.
-- `GET /api/v1/jobs/{id}/download` — result ZIP.
-- `POST /api/v1/jobs/{id}/ack` — confirm and delete the result.
-- `GET /api/v1/queue` — queue state.
+- `POST /api/v1/jobs/text`, `/image`, `/shape` — создать джоб.
+- `GET /api/v1/jobs/{id}` — статус и прогресс.
+- `GET /api/v1/jobs/{id}/progress[?wait=0..30]` — long-poll прогресса.
+- `GET /api/v1/jobs/{id}/download` — ZIP с результатом.
+- `POST /api/v1/jobs/{id}/ack` — подтвердить и удалить результат.
+- `GET /api/v1/queue` — состояние очередей.
 
-Required header: `X-API-Key: <HY3D_API_KEY>` (or `Authorization: Bearer ...`).
-Use the optional `callback_url` to receive completion notifications, and
-`result_upload_url` to receive the ZIP. Both are documented in `API.md`.
+Обязательный заголовок: `X-API-Key: <HY3D_API_KEY>` (или
+`Authorization: Bearer ...`). Используйте опциональные `callback_url` для
+уведомлений о завершении и `result_upload_url` для получения ZIP. Оба описаны в
+`API.md`.
 
-Reference consumers:
+Референсные клиенты:
 
-- [agent_scenario.py](agent_scenario.py) — text/image/shape job, progress
-  long-poll, callback/upload verification, download, ACK.
-- [consumer_test.py](consumer_test.py) — HMAC and upload/download/ACK test.
+- [agent_scenario.py](agent_scenario.py) — джоб text/image/shape, long-poll
+  прогресса, проверка callback/upload, скачивание, ACK.
+- [consumer_test.py](consumer_test.py) — тест HMAC и upload/download/ACK.
 
-For an external agent, see [AGENT_EXTERNAL.example.md](AGENT_EXTERNAL.example.md)
-(replace placeholders and point `HY3D_API_BASE` at your deployment).
+Для внешнего агента см. [AGENT_EXTERNAL.example.md](AGENT_EXTERNAL.example.md)
+(замените плейсхолдеры и укажите `HY3D_API_BASE` на ваше развёртывание).
 
-Both reference clients read `HY3D_API_BASE` (default `http://127.0.0.1:7860`),
-`HY3D_API_KEY`, `HY3D_WEBHOOK_SECRET`, `HY3D_CALLBACK_HOST` (default
-`127.0.0.1`) and `HY3D_CALLBACK_PORT` (default `9999`); `consumer_test.py` also
-reads `HY3D_PROMPT` (default `a small blue ceramic teapot`).
+Оба референсных клиента читают `HY3D_API_BASE` (по умолчанию
+`http://127.0.0.1:7860`), `HY3D_API_KEY`, `HY3D_WEBHOOK_SECRET`,
+`HY3D_CALLBACK_HOST` (по умолчанию `127.0.0.1`) и `HY3D_CALLBACK_PORT` (по
+умолчанию `9999`); `consumer_test.py` дополнительно читает `HY3D_PROMPT` (по
+умолчанию `a small blue ceramic teapot`).
 
-## Operational notes
+## Эксплуатационные заметки
 
-- **One process only.** Do not start multiple workers/replicas: queues, job
-  state and GPU scheduler locking are in-process.
-- **Restart behavior:** metadata is stored as JSON in `HY3D_STATE_DIR`. On
-  startup, queued jobs are re-queued; jobs that were `running` are marked
-  `failed` (`stage: "interrupted"`) and their callbacks are sent. Delivered
-  jobs keep their final status; artifacts are removed by ACK/TTL.
-- **Memory:** the full pipeline runs one object at a time; shape-only uses up to
-  `HY3D_SHAPE_WORKERS` workers/GPUs (default 2, max 4). Increase it only if your
-  host RAM allows one 2mv process per worker.
-- **UI exposure:** the UI and `/api/generate*` endpoints are unauthenticated;
-  expose only `/api/v1/*` if the service is reachable from untrusted networks.
-- **Text prompts:** SDXL is English-first; prompts are augmented with
-  single-object/plain-background instructions.
-- **UI preview:** the built-in web UI loads `model-viewer` from a public CDN;
-  the 3D preview needs internet access.
+- **Только один процесс.** Не запускайте несколько воркеров/реплик: очереди,
+  состояние джобов и блокировка GPU-планировщика находятся внутри процесса.
+- **Поведение при рестарте:** метаданные хранятся в JSON в `HY3D_STATE_DIR`. При
+  старте queued-джобы заново ставятся в очередь; джобы, которые были `running`,
+  помечаются `failed` (`stage: "interrupted"`), и их callback отправляются.
+  Доставленные джобы сохраняют финальный статус; артефакты удаляются по ACK/TTL.
+- **Память:** полный пайплайн обрабатывает один объект за раз; shape-only
+  использует до `HY3D_SHAPE_WORKERS` воркеров/GPU (по умолчанию 2, максимум 4).
+  Увеличивайте это значение только если RAM хоста позволяет один 2mv-процесс на
+  воркер.
+- **Доступ к UI:** UI и эндпоинты `/api/generate*` не защищены аутентификацией;
+  если сервис доступен из недоверенных сетей, открывайте только `/api/v1/*`.
+- **Текстовые промпты:** SDXL ориентирован в первую очередь на английский;
+  промпты дополняются инструкциями про один объект и однотонный фон.
+- **Превью в UI:** встроенный веб-интерфейс загружает `model-viewer` с публичного
+  CDN, поэтому для 3D-превью нужен доступ в интернет.
 
-## License
+## Лицензия
 
-No license file is included for this repository's code. Third-party source code,
-models and weights linked above retain their own licenses; review them before
-use or redistribution.
+Файл лицензии для кода этого репозитория не включён. Сторонние исходники, модели
+и веса, указанные выше, распространяются под своими лицензиями; изучите их перед
+использованием или распространением.
